@@ -60,12 +60,32 @@ const BBOX = `For every figure, algorithm box and table, look at the page image 
    around the graphic itself, including sub-figure labels but excluding the caption. Look closely at the
    gridlines; a box that cuts off part of the graphic is worse than one a little too loose.`
 
+/*
+ * Two rules ChatGPT gets in other words, so they agree with GPT_TRANSLATION_STYLE instead of pulling against it:
+ * it reads "sentence by sentence" as keeping the English sentence structure, and "add the English the first time"
+ * as every term.
+ */
+const translation = (gpt: boolean) =>
+  gpt
+    ? `- The translation must be complete and faithful: every claim, qualifier and citation of the original is there at
+  the same strength, numbers and symbols exactly, and nothing is added; never summarize or skip. Write it the way a
+  Chinese researcher would have written the paper, with Chinese punctuation; how the sentences are built is free
+  (see How the Chinese should read).`
+    : `- The translation must be complete and faithful, sentence by sentence; never summarize or skip. Write natural,
+  fluent academic Chinese, with Chinese punctuation. Keep numbers, symbols and citations exactly.`
+
+const terminology = (gpt: boolean) =>
+  gpt
+    ? `- Terminology: follow the glossary below, then Terms and names in How the Chinese should read: names and acronyms
+  stay in English, and a term gets its English in parentheses only where the Chinese alone might not be recognized.`
+    : `- Terminology: follow the glossary below. The first time an important term appears in the Chinese text, add
+  the English in parentheses: 注意力机制（attention）.`
+
 /** How a paper is transcribed and translated; `first` says what of it. */
-const rules = (first: string) => `- ${first} Skip running headers, page
+const rules = (first: string, gpt = false) => `- ${first} Skip running headers, page
   numbers, line numbers, watermarks and the arXiv side stamp. Merge paragraphs split across pages or columns.
   Restore words hyphenated at line ends.
-- The translation must be complete and faithful, sentence by sentence; never summarize or skip. Write natural,
-  fluent academic Chinese, with Chinese punctuation. Keep numbers, symbols and citations exactly.
+${translation(gpt)}
 - Math: LaTeX that KaTeX can render. Inline $...$, display math only in eq blocks as $$...$$. No \\label, \\ref,
   \\eqref, \\cite; expand custom macros of the paper into standard LaTeX.
 - Cross-references become links to block ids: [Figure 3](#fig-3), [Table 2](#tab-2), [Eq. (5)](#eq-5),
@@ -76,10 +96,10 @@ const rules = (first: string) => `- ${first} Skip running headers, page
 - Tables: transcribe in @@table as a Markdown table, or as an HTML <table> with rowspan/colspan when cells are
   merged. Cell contents stay as in the original (numbers exactly, bold/underline for best results kept). If a
   table cannot be transcribed faithfully, omit @@table; the cropped image will be shown instead.
-- Terminology: follow the glossary below. The first time an important term appears in the Chinese text, add
-  the English in parentheses: 注意力机制（attention）.`
+${terminology(gpt)}`
 
-export function processPrompt(o: { pages: number; glossary: string; source: Source; skipAppendix?: boolean }): string {
+/** `gpt`: the run is ChatGPT's, which also gets GPT_TRANSLATION_STYLE */
+export function processPrompt(o: { pages: number; glossary: string; source: Source; skipAppendix?: boolean; gpt?: boolean }): string {
   const pdf = o.source === 'pdf'
   const skip = !!o.skipAppendix
   return `You are preparing an academic paper so a Chinese reader can read it as a beautifully typeset Chinese article.
@@ -129,7 +149,7 @@ ${
 5. Reply with the single word DONE.
 
 Rules:
-${rules(skip ? 'Transcribe everything but the appendix: abstract, all sections, footnotes, references.' : 'Transcribe everything: abstract, all sections, appendix, footnotes, references.')}
+${rules(skip ? 'Transcribe everything but the appendix: abstract, all sections, footnotes, references.' : 'Transcribe everything: abstract, all sections, appendix, footnotes, references.', !!o.gpt)}
 - Only create files under doc/, plus info.json.
 
 ## Glossary (English → Chinese; "不译" means keep the English)
@@ -167,6 +187,8 @@ export function appendixPrompt(o: {
   next: string
   /** The highest running numbers in use: paragraphs, lists, unnumbered equations */
   last: { p: number; l: number; eq: number }
+  /** The run is ChatGPT's, which also gets GPT_TRANSLATION_STYLE */
+  gpt?: boolean
 }): string {
   const pdf = o.source === 'pdf'
   const range = o.from >= o.pages ? `page ${o.pages}` : `pages ${o.from}-${o.pages}`
@@ -202,7 +224,7 @@ ${
 5. Reply with the single word DONE.
 
 Rules:
-${rules('Transcribe the whole appendix, its footnotes included, and nothing of the main text again.')}
+${rules('Transcribe the whole appendix, its footnotes included, and nothing of the main text again.', !!o.gpt)}
 - Ids: never reuse one the written parts take. Paragraphs go on from p-${o.last.p + 1}, lists from l-${o.last.l + 1},
   unnumbered equations from eq-u${o.last.eq + 1}. Sections, figures, tables, numbered equations and footnotes take
   their numbers from the paper. Links to the main text use the ids it already has.
@@ -220,6 +242,82 @@ export const appendixCarryOnNote = (parts: string[]) => `
 An earlier run stopped partway through the appendix. ${written(parts)}: don't write ${parts.length > 1 ? 'them' : 'it'} again. Read what
 is written of the appendix, then continue from where the last one stops, starting with the next file number, and do
 the remaining steps.`
+
+/*
+ * ChatGPT only, as developer instructions on top of the transcription and appendix tasks, whose rules it gets in
+ * words that agree with this. Left to itself it keeps the English sentence structure and turns names into literal
+ * Chinese (SAC → 软演员评论家); told to write natural Chinese, it lets a claim's strength slip as it rewrites
+ * ("most useful when" → 只有……才). The examples are about other papers, so none can be copied into the one at hand.
+ */
+export const GPT_TRANSLATION_STYLE = `## How the Chinese should read
+
+The reader is a Chinese researcher in this field. Write the Chinese a fluent Chinese researcher would have written,
+not English sentences with Chinese words put in. Faithful means every claim, qualifier, number, symbol and citation
+of the original is there, at the same strength, and nothing is added: may stays 可能, largely stays 大多, one reason
+stays 原因之一, most useful when never becomes 只有……才. It does not mean keeping the English sentence structure.
+
+Build Chinese sentences:
+- Split a sentence too long to take in at one reading, or join two short ones; one that already reads well stays
+  whole. "Rather than A, we B" usually reads best as one sentence: 不做 A，而是 B.
+- Splitting or reordering keeps every logical link: a because, since or so that is still a stated reason, and a but,
+  while or rather than is still a contrast.
+- Condition, cause or time first, then the main statement.
+- Actives, not 被 or 由……所; verbs, not 进行/作出/加以 + verb: 「对 X 进行优化」→「优化 X」.
+- A long attributive gets its own clause; never more than two 的 in one phrase.
+- Leave out what Chinese leaves unsaid: 一个/一种 for every "a", 其/该 for every "its"/"this", 此外 opening sentence
+  after sentence, 本文 or 我们 as the subject of sentence after sentence.
+- 通过……来、对于……而言、基于……的、使得 are not the answer to every English preposition.
+
+## Terms and names
+
+- Names stay as the paper writes them: methods, models, algorithms, systems, languages, datasets, benchmarks,
+  libraries and their acronyms (SAC, PPO, LoRA, BERT, ImageNet, Soft Actor-Critic); SAC is SAC, never 软演员评论家.
+  The exception is a name with an official Chinese form that Chinese readers use: Cangjie is 仓颉.
+- Translate a concept only when Chinese researchers in the field have a settled term and use it (强化学习、损失函数、
+  注意力机制). When they say the English word (actor、critic、prompt, ...) or there is no settled term, keep the
+  English. The test: would a Chinese researcher say it in a group meeting?
+- The glossary comes before all of this.
+- English in parentheses after a Chinese term only at its first appearance in the paper, and only when the Chinese
+  alone might not be recognized; common terms get none.
+- The standard parts of a paper take the names Chinese papers give them: 摘要, 关键词 (for Index Terms or Keywords),
+  通讯作者, 参考文献, 致谢, 附录.
+- The Chinese title (title_zh in info.json) is the one a Chinese author would give: names as above, the rest by
+  meaning, and a catchy title gets a natural Chinese equivalent, not a literal one.
+
+## Examples
+
+Constructed for illustration; take the voice from them, not the content.
+
+English: The model is trained on a large corpus of code that was collected from public repositories and filtered
+for license compliance.
+Stiff: 该模型在一个从公共仓库中收集的、经过许可证合规性过滤的大型代码语料库上被训练。
+Natural: 模型的训练数据是一个大型代码语料库，代码取自公开仓库，并按许可证做过筛选。
+
+English: We build on soft actor-critic (SAC) and replace its fixed entropy coefficient with a learned one.
+Stiff: 我们基于软演员-评论家（soft actor-critic，SAC）算法，并将其固定的熵系数替换为一个学习得到的熵系数。
+Natural: 我们在 SAC（soft actor-critic）的基础上，把固定的熵系数改为可学习的参数。
+
+English: While prior work has largely focused on improving accuracy on curated benchmarks, comparatively little
+attention has been paid to how these models behave under distribution shift, which ultimately determines their
+usefulness in practice.
+Stiff: 虽然先前的工作在很大程度上聚焦于提升在精选基准上的准确率，但相对较少的注意力被投入到这些模型在分布偏移下如何表现这一问题上，而这最终决定了其在实践中的有用性。
+Shifted (fluent, but 只 and 忽视 overstate "largely" and "comparatively little", and "ultimately" is gone): 以往的工作只关注提高模型在精选基准上的准确率，却忽视了模型在分布偏移下的表现，而后者决定了模型在实际中是否有用。
+Natural: 以往的工作大多致力于提高模型在精选基准上的准确率，对模型在分布偏移下的表现却关注得相对较少，而后者最终决定模型在实际中是否有用。
+
+English: Rather than proposing a new architecture, we revisit a simple baseline and show that, with careful tuning,
+it matches recent methods.
+Stiff: 我们并非提出一种新的架构，而是对一个简单的基线进行重新审视，并表明在经过仔细调优的情况下，它能够与近期的方法相匹配。
+Natural: 我们没有提出新架构，而是重新审视一个简单的基线，并表明它经过仔细调参，就能达到近期方法的水平。
+
+Title: Soft Actor-Critic: Off-Policy Maximum Entropy Deep Reinforcement Learning with a Stochastic Actor
+Stiff: 软演员-评论家：基于随机演员的离策略最大熵深度强化学习
+Natural: Soft Actor-Critic：使用随机 actor 的离策略最大熵深度强化学习
+
+## Before writing each part
+
+Read its Chinese alone, without the English, and rewrite any sentence a Chinese reader would have to read twice or
+that sounds translated. Then hold it against the English: is any claim, because or but lost, and is every claim as
+strong as the original, no stronger and no weaker?`
 
 const GUIDE_SAMPLE = `## 要解决的问题
 
